@@ -444,8 +444,8 @@ On note
 
 Alors
 
-$$F_s(i) = \frac{1}{\lambda_s} \sum_{j=1}^m \frac{x_{ij}}{p} G_s(j)$$
-$$G_s(j) = \frac{1}{\lambda_s} \sum_{i=1}^n \frac{x_{ij}}{k_{+j}} F_s(j)$$
+$$F_s(i) = \frac{1}{\sqrt{\lambda_s}} \sum_{j=1}^m \frac{x_{ij}}{p} G_s(j)$$
+$$G_s(j) = \frac{1}{\sqrt{\lambda_s}} \sum_{i=1}^n \frac{x_{ij}}{k_{+j}} F_s(i)$$
 
 # Interprétation
 

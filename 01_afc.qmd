@@ -13,8 +13,6 @@ editor:
   markdown:
     wrap: 72
     canonical: true
-  visual:
-    canonical: true
 format:
   revealjs:
     css: mpe_pres_revealjs.css
@@ -579,7 +577,7 @@ plot(penguins.CA, invisible = "row" )
     Ainsi les deux nuages ont la même inertie projetée sur chaque axe.
 
 - Lien entre coordonnées des lignes et des colonnes : relations
-  pseudo-barycentriques suivantes pour $\ell=1,\ldots,min(I-1, J-I)$
+  pseudo-barycentriques suivantes pour $\ell=1,\ldots,min(I-1, J-1)$
 
 $$F_{\ell}(i) =\frac{1}{\sqrt{\lambda_{\ell}}} \sum_{j=1}^J \frac{f_{ij}}{f_{i+}} G_{\ell(j)},$$
 $$G_{\ell}(j) =\frac{1}{\sqrt{\lambda_{\ell}}} \sum_{i=1}^I \frac{f_{ij}}{f_{+j}} F_{\ell(i)},$$
@@ -935,32 +933,60 @@ geom_text(data = row_annee, aes(x=`Dim 2`, y = `Dim 3`, label = rowname))
 
 ## Ce que vous pensez devoir retenir
 
-pour des données qualitatives, avec seulement deux variables
-qualitatives
+<!-- pour des données qualitatives, avec seulement deux variables -->
 
-Le tableau de contingence est à la base de la méthode
+<!-- qualitatives -->
 
-On commence par un test du chi2 qui teste l'independance
+<!-- Le tableau de contingence est à la base de la méthode -->
 
-Les notions de profils lignes et profils colonnes
+<!-- On commence par un test du chi2 qui teste l'independance -->
 
-On fait deux ACPS : \* une ACP sur les profils lignes affcetés du poids
-de sa marge avec la métrique 1/ marge de la colonne \* une ACP sur les
-profils colonnes affcetés du poids de leur marge avec la métrique 1/
-marge de la ligne
+<!-- Les notions de profils lignes et profils colonnes -->
 
-la métrique est choisi pour que l'inertie totale soit le coefficient phi
-du test de chi2 (chi2/n)
+<!-- On fait deux ACPS : \* une ACP sur les profils lignes affcetés du poids -->
 
-C'est une mesure d'écart à l'independance
+<!-- de sa marge avec la métrique 1/ marge de la colonne \* une ACP sur les -->
 
-Une des forces de l'ACP est la représentation jointe de slignes et des
-colonnes grâce aux relations barycenytriques
+<!-- profils colonnes affcetés du poids de leur marge avec la métrique 1/ -->
 
-les profils lignes ayant de svaleur positives sur un axe sont associés
-préférentiellement aux colonnes ayant des valeurs, tandis qu'ils
-s'associent moins qu'attendu avec les colonnes qui ont des valeurs
-négatives
+<!-- marge de la ligne -->
 
-Les contributions, des lignes/ et des colonnes ssont intéressantes. Il
-faut vérifier la qualité d ela représentaion
+<!-- la métrique est choisi pour que l'inertie totale soit le coefficient phi -->
+
+<!-- du test de chi2 (chi2/n) -->
+
+<!-- C'est une mesure d'écart à l'independance -->
+
+<!-- Une des forces de l'ACP est la représentation jointe de slignes et des -->
+
+<!-- colonnes grâce aux relations barycenytriques -->
+
+<!-- les profils lignes ayant de svaleur positives sur un axe sont associés -->
+
+<!-- préférentiellement aux colonnes ayant des valeurs, tandis qu'ils -->
+
+<!-- s'associent moins qu'attendu avec les colonnes qui ont des valeurs -->
+
+<!-- négatives -->
+
+<!-- Les contributions, des lignes/ et des colonnes ssont intéressantes. Il -->
+
+<!-- faut vérifier la qualité d ela représentaion -->
+
+Pour des données qualitatives, 2 variabbles pour visualiser le lien
+entre 2 variables qualitatives
+
+le lien ? absence de lien = indépendance
+
+la matrice c'est le tableau de contingence
+
+le poids des individus ? la fréquence marginale
+
+la métrique ? (le poids des variables) 1/frequence de la variable
+
+quelle info ressort de cette méthode ? les liens entre modalités de la
+meme varible ou variable différente
+
+se méfier des positions pour des modalités de 2 variables différentes .
+
+L'inertie mesure un écart à l'indépendance
