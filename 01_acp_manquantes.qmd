@@ -1,5 +1,5 @@
 ---
-title: "ACP : données manquantes, imputation, imputation multiple"
+title: "ACP probabiliste, données manquantes et données mixtes"
 author:
   - name: Marie-Pierre Etienne
     affiliation:
@@ -30,235 +30,1001 @@ format:
     keep-tex: true
 ---
 
+```{r setup, include=FALSE, eval = TRUE}
+library(tidyverse)
+library(RefManageR)
+library(wesanderson)
+library(FactoMineR)
+library(missMDA)
+library(patchwork)
+theme_set(theme_minimal())
+couleur <- wesanderson::wes_palette(name = "Darjeeling1")
+options(ggplot2.discrete.colour = couleur)
+```
+
+```{r reference,  include=FALSE, cache=FALSE, eval = TRUE}
+BibOptions(check.entries = FALSE,
+           bib.style = "authoryear",
+           cite.style = "alphabetic",
+           style = "markdown",
+           hyperlink = FALSE,
+           dashed = FALSE)
+myBib <- ReadBib("./MAF.bib", check = FALSE)
+theme_set(theme_minimal())
+
+```
+
+```{r data, include=FALSE, eval = TRUE}
+data(penguins, package = "palmerpenguins")
+
+
+
+doubs.env <- read.csv("https://raw.githubusercontent.com/zdealveindy/anadat-r/master/data/DoubsEnv.csv",
+                      row.names = 1)
+
+data(ozone, package = "missMDA")
+```
+
+::: hidden
+$$\newcommand\R{{\mathbb{R}}}
+\newcommand\Xbf{{\boldsymbol{X}}}
+\newcommand\xbf{\boldsymbol{x}}
+\newcommand\zbf{\boldsymbol{z}}
+\newcommand\mubf{\boldsymbol{\mu}}
+\newcommand\epsbf{\boldsymbol{\varepsilon}}
+\newcommand\Lbf{\boldsymbol{L}}
+\newcommand\N{\mathcal{N}}
+\newcommand\E{\mathbb{E}}
+\newcommand\Var{\mathbb{V}\text{ar}}
+\newcommand\Cov{\mathbb{C}\text{ov}}$$
+:::
+
 # Introduction
 
-## ACP sur données réelles : rarement complètes
+## Où en est-on ?
 
-**Constat empirique**
+Jusqu'ici, l'ACP est une méthode **géométrique** :
 
-- Les tableaux analysés par ACP sont souvent incomplets :
+- un nuage de $n$ points dans $\R^p$, $\Xbf\in\R^{n\times p}$ centrée ;
+- on cherche les directions $\boldsymbol{u}_k$ qui maximisent l'inertie
+  projetée ;
+- solution : décomposition spectrale $V = PDP^\top$, composantes
+  principales $C^k = \Xbf\boldsymbol{u}_k$.
 
-  - mesures manquantes,
-  - variables coûteuses ou difficiles à acquérir,
-  - protocoles hétérogènes.
+[Aucune hypothèse sur la manière dont les données ont été
+générées.]{.rouge}
 
-**Exemples concrets**
+### Aujourd'hui
+
+1.  Écrire l'ACP comme un **modèle** : variables latentes, loi des
+    observations.
+2.  Utiliser ce modèle pour **prédire ce qu'on n'observe pas** : les
+    variables latentes… et les données manquantes.
+3.  Ouverture : l'ACP sur des **données mixtes** (quantitatives et
+    qualitatives).
+
+## Les données réelles sont rarement complètes
 
 - Environnement : stations × variables physico-chimiques → capteurs
   défaillants, données non synchrones.
-
-- Écologie : espèces × traits fonctionnels → traits manquants pour
+- Écologie : espèces × traits fonctionnels → traits inconnus pour
   certaines espèces.
-
 - Socio-économie : individus × indicateurs → non-réponse partielle aux
   questionnaires.
 
-**Objectif de l’ACP**
+### Le suivi d'ozone à Rennes
 
-Résumer la structure de dépendance *globale* entre variables
+112 jours de l'été 2001 : concentration d'ozone et variables
+météorologiques (température, nébulosité, vent…), 11 variables
+quantitatives et 2 variables qualitatives (direction du vent, pluie).
+Données du package `missMDA`.
 
-→ difficile si le tableau est incomplet.
-
-## Le suivi d'ozone à Rennes
-
-112 mesures journalières de variables météorologiques (vitesse du vent,
-température, précipitations, etc.) ainsi que la concentration d’ozone,
-relevées à Rennes (France) durant l’été 2001.
-
-11 variables continues et 2 variables catégorielles comportant 2 ou 4
-modalités.
-
-Cet exemple est issu du package R `missMDA`
-
-```{r}
-library(tidyverse)
-library(FactoMineR)
-library(missMDA)
-library(mice)
-data("ozone")
-ozone |> summarise_all(~sum(is.na(.)))
+```{r ozone_na}
+#| echo: true
+colSums(is.na(ozone))
 ```
 
-## Attitude 1 : suppression des individus incomplets
+## Attitude 1 : supprimer les individus incomplets
 
-**Approche naïve** - Conserver uniquement les lignes sans valeurs
-manquantes.
-
-**Conséquences** - Forte réduction de la taille de l’échantillon. -
-Perte d’information multivariée. - Biais potentiel si les manquants ne
-sont pas MCAR.
-
-Une ACP « propre » sur peu de données peut être moins informative qu’une
-ACP bien traitée sur des données incomplètes.
-
-### Exemple Ozone
-
-```{r}
-ozone |> count()
-ozone |> drop_na() |> count()
+```{r ozone_drop}
+#| echo: true
+nrow(ozone)
+nrow(drop_na(ozone))
 table(rowSums(is.na(ozone)))
 ```
 
-C'est bien dommage !!!
+[On jette plus de la moitié des jours]{.rouge}, alors que la plupart
+n'ont qu'une ou deux valeurs manquantes.
+
+- Perte d'information considérable.
+- Biais possible si les jours incomplets ne ressemblent pas aux autres.
 
 ## Attitude 2 : faire avec ce qu'on a
 
-**vision schématique**
-
-$$\mathbf{X} =
+$$\Xbf =
 \begin{pmatrix}
 x_{11} & x_{12} & \bullet & x_{14} \\
 x_{21} & \bullet & x_{23} & x_{24} \\
 x_{31} & x_{32} & x_{33} & \bullet
-\end{pmatrix}$$ $\bullet$ : valeur manquante
+\end{pmatrix}\qquad \bullet : \text{valeur manquante}$$
 
-On peut calculer une matrice de corrélation à partir des couples de
-données disponibles.
+On calcule chaque covariance sur les couples de valeurs disponibles.
 
-**Problème**
+**Problèmes**
 
-- Les corrélations sont calculées sur des sous-échantillons différents.
-- La matrice de covariance peut devenir incohérente.
+- Chaque coefficient est calculé sur un sous-échantillon différent.
+- La matrice obtenue n'est pas forcément une matrice de covariance
+  (valeurs propres négatives possibles).
+- On ne sait toujours pas placer les individus incomplets sur le plan
+  factoriel.
 
-**Conséquence**
+## Attitude 3 : remplacer par la moyenne
 
-- Axes principaux instables ou difficilement interprétables.
+Simple et très répandue : $\tilde x_{ij} = \bar x_j$.
 
-## La question centrale
+:::::: columns
+::: {.column width="49%"}
+### Intuitivement
 
-**Question statistique**
+- Les individus incomplets sont tirés vers le centre du nuage.
+- On ignore les liens entre variables : on sait que la température est
+  élevée, mais on impute une nébulosité « moyenne ».
+:::
 
-- Comment estimer un sous-espace principal pertinent à partir d’un
-  tableau incomplet $\mathbf{X}_{obs}$ ?
+::: {.column width="49%"}
+### Conséquences
 
-**Deux grandes familles de réponses**
+- Variances sous-estimées.
+- Corrélations atténuées.
+- Inertie des premiers axes diminuée, structure brouillée.
+:::
 
-1.  Compléter les données (imputation)
+::: {.column width="98%"}
+[Il faudrait utiliser les variables observées pour prédire les
+manquantes.]{.rouge} : **Pour prédire, il faut un modèle**
+:::
+::::::
 
-2.  Modéliser directement la structure latente (ACP comme modèle
-    factoriel)
+## Attitude 3 : Illustration {.petit}
 
-👉 Les deux approches sont étroitement liées.
+Dans le jeu de données manchots on a en fait des données manquantes
 
-# Formalisation
+::::: columns
+::: {.column width="48%"}
+```{r}
+colSums(is.na(penguins))
+```
 
-## Données manquantes et ACP : cadre formel
+```{r}
+X_vrai <- penguins |> select(bill_length_mm:body_mass_g) |> drop_na() |> as.data.frame()
 
-**Données et notations**
+# 20 % de valeurs manquantes, au hasard (MCAR)
+set.seed(123)
+X_na <- as.matrix(X_vrai)
+X_na[sample(length(X_na), round(0.2 * length(X_na)))] <- NA
+colSums(is.na(X_na))
 
-- $\mathbf{X} \in \mathbb{R}^{n \times p}$ : matrice de données (souvent
-  centrée, éventuellement réduite).
+# Imputation par la moyenne
+X_imp_moy <- apply(X_na, 2, \(x) replace(x, is.na(x), mean(x, na.rm = TRUE))) |> as.data.frame()
 
-- $\mathbf{R} \in {0,1}^{n \times p}$ : indicateurs de données
-  manquantes : $$r_{ij} = \begin{cases}
-  1 & \text{si } x_{ij} \text{ est observé} \\
-  0 & \text{si } x_{ij} \text{ est manquant}
-  \end{cases}$$
+# 1. Les variances diminuent
+rbind(vrai = sapply(X_vrai, sd), imp_moyenne = sapply(X_imp_moy, sd)) |> round(1)
 
-- Décomposition : $\mathbf{X} = (\mathbf{X}*{obs},* \mathbf{X}{mis})$.
+# 2. Les corrélations s'affaiblissent
+round(cor(X_vrai), 2)
+round(cor(X_imp_moy), 2)
+```
+:::
 
-**ACP complète**
-$$\hat{\Sigma} = \frac{1}{n}\mathbf{X}^\top \mathbf{X}$$
+::: {.column width="48%"}
+```{r}
+# 3. L'ACP perd de la structure
+rbind(vrai    = PCA(X_vrai, graph = FALSE)$eig[1:2, 2],
+      moyenne = PCA(X_imp_moy,  graph = FALSE)$eig[1:2, 2]) |> round(1)
 
-**Mécanismes des données manquantes**
+# 4. Le graphique qui parle
+X_imp_moy |>
+  mutate(imputé = is.na(X_na[, "flipper_length_mm"]) | is.na(X_na[, "body_mass_g"])) |>
+  ggplot(aes(flipper_length_mm, body_mass_g, colour = imputé)) +
+  geom_point(alpha = 0.7) +
+  scale_colour_manual(values = c(`FALSE` = "grey60", `TRUE` = "firebrick")) +
+  labs(x = "Longueur des nageoires (mm)", y = "Masse (g)",
+       colour = "Au moins une\nvaleur imputée") +
+  theme_minimal()
+```
+:::
+:::::
 
-- **MCAR** : $P(\mathbf{R}\mid \mathbf{X}) = P(\mathbf{R})$
-- **MAR** :
-  $P(\mathbf{R}\mid \mathbf{X}) = P(\mathbf{R}\mid \mathbf{X}*{obs})$
-- **MNAR** : $P(*\mathbf{R}\mid \mathbf{X})$ dépend de $\mathbf{X}{mis}$
+## Attitude 4 : Ecrire un modèle de régression
 
-**Impact sur l’ACP** - $\hat{\Sigma}$ n’est plus directement calculable
-; estimations ad hoc $\Rightarrow$ biais possibles. - Distorsion des
-inerties et des sous-espaces principaux.
-
-# Imputation de données
-
-## Imputation simple : principe et propriétés
-
-**Principe**
-
-- Construire $\tilde{\mathbf{X}}$ par remplacement **ponctuel** des
-  valeurs manquantes. - Appliquer ensuite une ACP standard sur
-  $\tilde{\mathbf{X}}$.
-
-**Quel remplacement ponctuel ?**
-
-- **Moyenne** (si centrée : $0$) : $\tilde{x}_{ij} = \bar{x}_j$
-
-- **Régression** : On ajuste un modèle sur les données disponibles
+On ajuste un modèle sur les données disponibles
 
 $$x_{ij} = \beta_{0}^j +* \sum_{k\neq j}\beta_{k}^j x_{ik} + \varepsilon_{i}^j$$
 et on prédit
 
 $$\hat{x}^{miss}_{ij} = \beta_{0}^j +* \sum_{k\neq j}\beta_{k}^j x_{ik}$$
 
-- **ACP itérative / EM-PCA (idée)** : alternance (estimation
-  sous-espace) / (reconstruction) jusqu’à convergence. (Hors programme
-  nécessite les cours de stat plus avancés)
+:::: columns
+::: {.column width="95%" style="text-align: center;"}
+[Mais d'abord : pourquoi ces valeurs manquent-elles ?]{.care}
+:::
+::::
 
-**Problèmes** - Incertitude sur $\mathbf{X}_{mis}$ ignorée $\Rightarrow$
-variances souvent sous-estimées, corrélations modifiées.
+# Pourquoi les données manquent-elles ?
 
-## Imputation multiple et ACP
+## La bonne question à se poser
 
-**Principe** - Générer (M) complétions :
-$$\tilde{\mathbf{X}}^{(1)}, \ldots, \tilde{\mathbf{X}}^{(M)}$$ en
-simulant $\mathbf{X}*{mis}$ selon une loi approchant
-$p(\mathbf{X}{mis}\mid \mathbf{X}_{obs})$ (souvent sous MAR + modèle).
+On note $R_{ij} = 1$ si $x_{ij}$ est **manquante**, $0$ sinon. La
+matrice $\boldsymbol{R}$ décrit où sont les trous.
 
-**Analyse** - ACP sur chaque $\tilde{\mathbf{X}}^{(m)}$ $\Rightarrow$
-(M) jeux (valeurs propres, charges, scores).
+Le **mécanisme** des données manquantes est la loi de $\boldsymbol{R}$ :
+de quoi dépend le fait qu'une valeur soit manquante ?
 
-**Combinaison (une option simple)**
+### Exemples
 
-$$\bar{\Sigma}=\frac{1}{M}\sum_{m=1}^M \hat{\Sigma}^{(m)} $$ puis ACP de
-$\bar{\Sigma}.$
+- Une sonde tombe en panne au hasard.
+- Les jours de vent fort, on ne fait pas de relevé en mer.
+- Un capteur sature : les concentrations trop élevées ne sont pas
+  enregistrées.
+- Un trait n'est pas mesuré sur les espèces rares… qui sont souvent les
+  plus petites.
 
-- diagnostics : variabilité inter-imputations des charges/axes.
+[Selon le mécanisme, ignorer ou imputer les manquants biaise, ou non,
+l'analyse.]{.rouge}
 
-## Pratiquement
+## Trois mécanismes `r Cite(myBib,"rubin1976inference")`
 
-**1) Diagnostiquer les manquants** - Taux global + par variable/individu
-; structure (blocs, monotone, etc.). - Tester/argumenter (au moins
-qualitativement) MCAR vs MAR vs MNAR.
+On sépare les données en parties observée $\Xbf_{Obs}$ et manquante
+$\Xbf_{Mis}$.
 
-**2) Pré-traitement cohérent** - Décider centrage / réduction (important
-en ACP sur corrélation). - Idéalement : inclure ce pré-traitement *dans*
-le modèle d’imputation (ou le reproduire à l’identique après
-imputation).
+::: {.callout-note icon="false" appearance="minimal"}
+### Définitions
 
-**3) Choisir la stratégie** - **Exploration rapide** : imputation simple
-(moyenne / kNN / ACP itérative). - **Inférence / reporting** :
-imputation multiple (MI), surtout sous MAR.
+- **MCAR** (*Missing Completely At Random*) :
+  $P(\boldsymbol{R} \mid \Xbf) = P(\boldsymbol{R})$. La probabilité
+  d'être manquant ne dépend de rien.
+- **MAR** (*Missing At Random*) :
+  $P(\boldsymbol{R} \mid \Xbf) = P(\boldsymbol{R} \mid \Xbf_{Obs})$.
+  Elle dépend seulement de valeurs **observées**.
+- **MNAR** (*Missing Not At Random*) : elle dépend aussi des valeurs
+  **manquantes** elles-mêmes.
+:::
 
-**4) Estimer l’ACP** - Sur $\tilde{\mathbf{X}}$ (simple) ou sur chaque
-$\tilde{\mathbf{X}}^{(m)}$ (IM). - Attention à l'alignement des axes si
-besoin (indétermination du signe / rotations).
+| Situation                                          | Mécanisme |
+|----------------------------------------------------|-----------|
+| Sonde en panne au hasard                           | MCAR      |
+| Pas de relevé les jours de vent fort (vent mesuré) | MAR       |
+| Capteur saturé pour les fortes concentrations      | MNAR      |
 
-**5) Diagnostics & sensibilité** - Stabilité des charges/axes (bootstrap
-ou IM). - Sensibilité au nombre de composantes $q$, au modèle
-d’imputation, et (si plausible) scénarios MNAR.
+Attention : « *At Random* » dans MAR ne veut pas dire « au hasard ».
 
-## Deux mots sur l'ACP comme modèle factoriel (vue probabiliste)
+## Illustration sur les manchots
 
-**Modèle** - Pour l’individu (i) :
-$$\mathbf{x}_i = \boldsymbol{\mu} + \mathbf{L}\mathbf{z}_i + \boldsymbol{\varepsilon}_i$$
-où - $\mathbf{z}_i \in \mathbb{R}^q$ : facteurs latents (scores), -
-$\mathbf{L} \in \mathbb{R}^{p\times q}$ : charges (loadings), -
-$\boldsymbol{\varepsilon}_i \sim \mathcal{N}(\mathbf{0}, \sigma^2\mathbf{I}_p)$
-(hypothèse “bruit isotrope”).
+On retire environ 30 % des masses, selon trois mécanismes : au hasard
+(MCAR), plus souvent pour les grandes nageoires (MAR), plus souvent pour
+les manchots lourds (MNAR).
 
-**Lien avec l’ACP** - Si
-$\mathbf{z}_i \sim \mathcal{N}(0,\mathbf{I}_q)$, alors :
-$$\mathrm{Cov}(\mathbf{x}_i)=\mathbf{L}\mathbf{L}\top+\sigma2\mathbf{I}_p$$ -
-L’estimation des paramètres (par maximum de vraisemblance ou EM, cf
-cours statistique inférentielle) mène à un sous-espace proche de celui
-de l’ACP (cas $\sigma^2 I$ : “probabilistic PCA”).
+```{r mecanismes}
+#| echo: false
+#| fig-height: 4
+#| fig-width: 10
+set.seed(1976)
+penguins_no_na <- drop_na(penguins)
+n_pg <- nrow(penguins_no_na)
+z_fl <- as.numeric(scale(penguins_no_na$flipper_length_mm))
+z_bm <- as.numeric(scale(penguins_no_na$body_mass_g))
+proba <- list(
+  MCAR = rep(0.3, n_pg),
+  MAR  = plogis(-1.2 + 2 * z_fl),   # dépend des nageoires (observées)
+  MNAR = plogis(-1.2 + 2 * z_bm)    # dépend de la masse elle-même
+)
+dta_mec <- imap_dfr(proba, \(p, nom) penguins_no_na |>
+  select(flipper_length_mm, body_mass_g) |>
+  mutate(mecanisme = nom, manquant = runif(n_pg) < p)) |>
+  mutate(mecanisme = fct_inorder(mecanisme))
 
-**Pourquoi utile avec des manquants ?** - Le cadre probabiliste donne
-naturellement $p(\mathbf{X}^{mis}\mid \mathbf{X}{obs})$. - EM : E-step
-(espérances conditionnelles des facteurs et/ou manquants), M-step (mise
-à jour de $\mathbf{L},\sigma^2)$.
+dta_mec |>
+  filter(mecanisme!="COMPLETE") |>
+  mutate(statut = if_else(manquant, "manquante (vraie valeur)", "observée")) |>
+  ggplot(aes(flipper_length_mm, body_mass_g, colour = statut, shape = statut)) +
+  geom_point(alpha = 0.7) +
+  scale_colour_manual(values = c(observée = couleur[5],
+                                 `manquante (vraie valeur)` = couleur[1])) +
+  scale_shape_manual(values = c(observée = 16, `manquante (vraie valeur)` = 1)) +
+  facet_wrap(~mecanisme) +
+  labs(x = "Longueur des nageoires (mm)", y = "Masse (g)", colour = "", shape = "") +
+  theme(legend.position = "bottom")
+```
+
+Sous MAR et MNAR, les valeurs observées ne sont plus représentatives :
+les manchots lourds manquent plus souvent.
+
+## Conséquences sur l'estimation
+
+Masse moyenne estimée selon la façon de traiter les manquants :
+
+```{r mecanismes_tab}
+#| echo: false
+dta_mec |>
+  group_by(mecanisme) |>
+  group_modify(\(d, k) {
+    fit <- lm(body_mass_g ~ flipper_length_mm, data = d[!d$manquant, ])
+    tibble(`Vraie moyenne` = mean(d$body_mass_g),
+           `Observés seuls` = mean(d$body_mass_g[!d$manquant]),
+           `Imputation par régression` =
+             mean(ifelse(d$manquant, predict(fit, d), d$body_mass_g)))
+  }) |>
+  knitr::kable(digits = 0, col.names = c("Mécanisme", "Vraie moyenne",
+                                         "Observés seuls",
+                                         "Imputation par régression"))
+```
+
+- **MCAR** : les observés forment un sous-échantillon représentatif ;
+  pas de biais, seulement une perte de précision.
+- **MAR** : ignorer les manquants biaise, mais **prédire à partir des
+  variables observées** corrige le biais.
+- **MNAR** : la prédiction réduit le biais sans le supprimer ;
+  l'information nécessaire n'est pas dans les données.
+
+## Ce que cela implique pour l'ACP
+
+- Les méthodes de la suite (ACP probabiliste, ACP itérative, imputation
+  multiple) prédisent les manquants à partir des valeurs observées :
+  elles sont justifiées sous **MCAR et MAR**.
+- On ne peut **pas tester** l'hypothèse MAR contre MNAR à partir des
+  seules données observées : c'est la connaissance du terrain qui
+  tranche.
+- Si un mécanisme MNAR est plausible : le signaler, et étudier la
+  sensibilité des conclusions à plusieurs scénarios.
+
+[Avant d'imputer, toujours se demander pourquoi les données
+manquent.]{.rouge}
+
+# L'ACP comme un modèle
+
+## Changer de point de vue
+
+::::: columns
+::: {.column width="48%"}
+### Vision géométrique
+
+On cherche le sous-espace de dimension $q$ le plus proche du nuage de
+points.
+:::
+
+::: {.column width="48%"}
+### Vision probabiliste
+
+On suppose que les données ont été **générées** à partir d'un petit
+nombre de variables **non observées** a.k.a [latentes]{.rouge}, puis
+bruitées.
+:::
+:::::
+
+### Exemples de variables latentes
+
+- Doubs : un gradient amont–aval résume altitude, pente, débit,
+  nutriments, oxygène.
+- Manchots : une « taille » générale de l'animal résume longueur des
+  nageoires, masse, longueur du bec.
+- Décathlon : une aptitude à la vitesse, une aptitude au lancer.
+
+[Une variable latente est une variable qu'on n'observe pas, mais qui
+explique ce qu'on observe.]{.rouge}
+
+## Le modèle d'ACP probabiliste
+
+::: {.callout-note icon="false" appearance="minimal"}
+### Définition (ACP probabiliste, `r Cite(myBib, "tipping1999probabilistic")` )
+
+Pour chaque individu $i = 1,\ldots,n$ :
+$$\xbf_i = \mubf + \Lbf \zbf_i + \epsbf_i,$$
+
+- $\zbf_i \sim \N(0, I_q)$ : **variables latentes** (non observées),
+  $q < p$ ;
+- $\Lbf \in \R^{p\times q}$ : matrice des **charges** (*loadings*) ;
+- $\epsbf_i \sim \N(0, \sigma^2 I_p)$ : bruit isotrope, indépendant de
+  $\zbf_i$ ;
+- les individus sont indépendants.
+:::
+
+Paramètres inconnus : $\mubf$, $\Lbf$ et $\sigma^2$.
+
+::: panel-tabset
+### Explication
+
+Chaque individu est un point du sous-espace engendré par les colonnes de
+$\Lbf$ (le **signal**), auquel s'ajoute un bruit dans toutes les
+directions.
+
+### Exemple
+
+- $q=1$, $L=(0.1  1, 0.2 50)^\top$
+
+- Imaginer un mécanisme avec une varible latente $W_i$ prenant 2
+  modalités, puis une variable latente $Z_i$ de moyenne $\mubf_{W_i}$.
+  qu'est ce que ça génère ?
+:::
+
+## Le modèle en image ($p = 2$, $q = 1$)
+
+```{r sim_ppca}
+#| echo: false
+#| fig-height: 4.5
+#| fig-width: 9
+set.seed(12)
+n_sim <- 60
+L_sim <- c(2, 1)
+z_sim <- rnorm(n_sim)
+signal <- tibble(x1 = z_sim * L_sim[1], x2 = z_sim * L_sim[2])
+obs <- signal + matrix(rnorm(2 * n_sim, sd = 0.4), ncol = 2)
+
+bind_rows(
+  signal |> mutate(etape = "1. Signal : L z_i"),
+  obs |> mutate(etape = "2. Observations : L z_i + eps_i")
+) |>
+  ggplot(aes(x1, x2)) +
+  geom_abline(slope = L_sim[2] / L_sim[1], intercept = 0,
+              colour = couleur[1], linetype = 2) +
+  geom_point(colour = couleur[5]) +
+  facet_wrap(~etape) +
+  coord_equal() +
+  labs(x = expression(x[1]), y = expression(x[2]))
+```
+
+La droite pointillée est la direction de $\Lbf$. Sans bruit, tous les
+points seraient dessus.
+
+## Un modèle génératif
+
+Le modèle dit comment **fabriquer** de nouvelles données :
+
+1.  tirer $\zbf \sim \N(0, I_q)$ dans l'espace latent ;
+2.  calculer $\mubf + \Lbf\zbf$ ;
+3.  ajouter le bruit $\epsbf \sim \N(0, \sigma^2 I_p)$.
+
+```{r gen_penguins}
+#| include: false
+X_pg <- scale(penguins |> select(bill_length_mm:body_mass_g) |> drop_na())
+q_pg <- 2
+e_pg <- eigen(cov(X_pg))
+s2_pg <- mean(e_pg$values[-(1:q_pg)])
+L_pg <- e_pg$vectors[, 1:q_pg] %*% diag(sqrt(e_pg$values[1:q_pg] - s2_pg))
+
+set.seed(4)
+Z_new <- matrix(rnorm(nrow(X_pg) * q_pg), ncol = q_pg)
+X_new <- Z_new %*% t(L_pg) +
+  matrix(rnorm(length(X_pg), sd = sqrt(s2_pg)), ncol = ncol(X_pg))
+colnames(X_new) <- colnames(X_pg)
+
+dta_gen <- bind_rows(
+  as_tibble(X_pg)  |> mutate(origine = "Vrais manchots"),
+  as_tibble(X_new) |> mutate(origine = "Manchots générés (ACP probabiliste, q = 2)")
+) |>
+  mutate(origine = fct_inorder(origine))
+
+p1 <- ggplot(dta_gen, aes(body_mass_g, flipper_length_mm, colour = origine)) +
+  geom_point(alpha = 0.5) +
+  labs(x = "Poids du corps (réduit)", y = "Longueur des ailes (réduite)", colour = "") +
+  theme(legend.position = "bottom")
+
+p2 <- ggplot(dta_gen, aes(flipper_length_mm, bill_depth_mm, colour = origine)) +
+  geom_point(alpha = 0.5) +
+  labs(x = "Longueur des ailes (réduite)", y = "Épaisseur du bec (réduite)", colour = "") +
+  theme(legend.position = "bottom")
+p_gen <- (p1 + p2) +
+  plot_layout(guides = "collect") &
+  theme(legend.position = "bottom")
+
+```
+
+```{r}
+#| echo: false
+#| fig-width: 10
+#| fig-height: 4.5
+p_gen
+```
+
+[Les manchots générés ont la bonne covariance… mais]{.center}[les deux
+groupes ont disparu]{.rouge}. Un décodeur linéaire et une loi latente
+gaussienne ne peuvent produire qu'un nuage ellipsoïdal.
+
+## De l'ACP probabiliste à l'IA générative
+
+Les modèles génératifs d'images, de sons ou de textes reposent sur la
+même idée : **un espace latent de petite dimension et une fonction qui
+le transforme en données**.
+
+|   | ACP probabiliste | Autoencodeur variationnel (VAE) |
+|----|----|----|
+| Espace latent | $\zbf \sim \N(0, I_q)$ | $\zbf \sim \N(0, I_q)$ |
+| Décodeur | $\mubf + \Lbf\zbf$ (linéaire) | $f_\theta(\zbf)$ (réseau de neurones) |
+| Encodeur | $\E[\zbf \mid \xbf]$, formule exacte (voir plus loin) | réseau qui approche la loi de $\zbf$ sachant $\xbf$ |
+| Estimation | formule explicite (valeurs propres) | optimisation par descente de gradient |
+
+- Un VAE dont le décodeur est linéaire retrouve l'ACP probabiliste.
+- Le décodeur non linéaire permet de « plier » l'espace latent pour
+  produire des formes complexes (plusieurs groupes, des visages…).
+
+## Ce que l'on appelle un espace latent
+
+- Un espace de **petite dimension** où chaque point correspond à une
+  donnée plausible.
+- Des directions qui portent un **sens** : comme les axes de l'ACP
+  (gradient amont–aval, taille des manchots), certaines directions
+  correspondent à l'âge, au sourire ou à l'éclairage d'un visage.
+- On peut s'y **déplacer** : interpoler entre deux points produit une
+  transition progressive entre deux données.
+
+[L'ACP est un exemple simple de modèles à espace latent.]{.rouge} Ce qui
+change dans l'IA générative, c'est la souplesse du décodeur et la
+quantité de données, pas l'idée.
+
+## (Rappels) : vecteurs gaussiens
+
+::: {.callout-note icon="false" appearance="minimal"}
+### Propriété 1 (transformation affine)
+
+Si $\zbf \sim \N(\boldsymbol{m}, \Gamma)$, alors
+$A\zbf + \boldsymbol{b} \sim \N(A\boldsymbol{m} + \boldsymbol{b}, A\Gamma A^\top)$.
+:::
+
+::: {.callout-note icon="false" appearance="minimal"}
+### Propriété 2 (somme indépendante)
+
+Si $\boldsymbol{y}_1 \sim \N(\boldsymbol{m}_1, \Gamma_1)$ et
+$\boldsymbol{y}_2 \sim \N(\boldsymbol{m}_2, \Gamma_2)$ sont
+indépendants, alors
+$\boldsymbol{y}_1 + \boldsymbol{y}_2 \sim \N(\boldsymbol{m}_1 + \boldsymbol{m}_2, \Gamma_1 + \Gamma_2)$.
+:::
+
+::: {.callout-note icon="false" appearance="minimal"}
+### Propriété 3 (conditionnement)
+
+Si
+$\begin{pmatrix}\boldsymbol{y}_a \\ \boldsymbol{y}_b\end{pmatrix} \sim \N\left(\begin{pmatrix}\boldsymbol{m}_a \\ \boldsymbol{m}_b\end{pmatrix}, \begin{pmatrix}\Gamma_{aa} & \Gamma_{ab} \\ \Gamma_{ba} & \Gamma_{bb}\end{pmatrix}\right)$,
+alors la loi de $\boldsymbol{y}_a$ sachant $\boldsymbol{y}_b$ est
+gaussienne, avec
+$$\E[\boldsymbol{y}_a \mid \boldsymbol{y}_b] = \boldsymbol{m}_a + \Gamma_{ab}\Gamma_{bb}^{-1}(\boldsymbol{y}_b - \boldsymbol{m}_b), \qquad
+\Var(\boldsymbol{y}_a \mid \boldsymbol{y}_b) = \Gamma_{aa} - \Gamma_{ab}\Gamma_{bb}^{-1}\Gamma_{ba}.$$
+:::
+
+[La propriété 3 est l'outil central pour ce qui nous intéresse.]{.rouge}
+
+## Loi des observations
+
+Par les propriétés 1 et 2 :
+$$\xbf_i \sim \N\left(\mubf,\ \Sigma\right) \quad\text{avec}\quad \Sigma = \Lbf\Lbf^\top + \sigma^2 I_p.$$
+
+::::: columns
+::: {.column width="48%"}
+### Intuitivement
+
+La covariance des données se décompose en :
+
+- une partie de **rang faible** $q$ : la structure commune
+  ($\Lbf\Lbf^\top$) ;
+- une partie **diagonale** : le bruit ($\sigma^2 I_p$).
+:::
+
+::: {.column width="48%"}
+### Remarques
+
+- $\Sigma$ ne dépend de $\Lbf$ qu'à travers $\Lbf\Lbf^\top$ : $\Lbf$ est
+  définie à une rotation près.
+- Avec $p$ variables, une covariance générale a $p(p+1)/2$ paramètres ;
+  ici environ $pq$.
+- $q$ est le **nombre d'axes qu'on veut garder**
+:::
+:::::
+
+## Estimer les paramètres
+
+On estime $(\mubf, \Lbf, \sigma^2)$ par **maximum de vraisemblance** (cf
+cours de statistique inférentielle)
+
+::: {.callout-note icon="false" appearance="minimal"}
+### Résultat (Tipping & Bishop, 1999)
+
+Avec $V = PDP^\top$ la décomposition spectrale de la matrice de
+covariance empirique (valeurs propres
+$\lambda_1 \geq \ldots \geq \lambda_p$) :
+
+$$\hat\mubf = \bar\xbf, \qquad
+\hat\sigma^2 = \frac{1}{p-q}\sum_{k=q+1}^{p} \lambda_k, \qquad
+\hat\Lbf = P_q\,(D_q - \hat\sigma^2 I_q)^{1/2},$$
+
+où $P_q$ contient les $q$ premiers vecteurs propres et $D_q$ les $q$
+premières valeurs propres (à une rotation près).
+:::
+
+- [Les colonnes de $\hat\Lbf$ engendrent le même sous-espace que les $q$
+  premiers axes de l'ACP.]{.rouge}
+- $\hat\sigma^2$ est l'inertie « jetée », moyennée sur les $p - q$
+  directions écartées.
+- Quand $\sigma^2 \to 0$, on retrouve exactement l'ACP classique.
+
+## Qu'a-t-on gagné ?
+
+Le sous-espace est le même. Le modèle apporte en plus :
+
+1.  une **loi** pour les données : on peut simuler, calculer une
+    vraisemblance, comparer des valeurs de $q$ ;
+2.  une séparation explicite entre **signal** et **bruit** ;
+3.  un cadre pour **prédire ce qui n'est pas observé**, par la propriété
+    3 :
+    - les variables latentes [$\zbf_i$]{.rouge},
+    - les valeurs manquantes de [$\xbf_i$]{.vert}.
+
+# Prédire ce qu'on n'observe pas
+
+## Le conditionnement en dimension 2
+
+Prédire la masse d'un manchot connaissant la longueur de ses nageoires.
+Si $(x_1, x_2)$ est gaussien :
+$$\E[\class{alea}{x_2} \mid \class{orange}{x_1}] = \mu_2 + \frac{\sigma_{12}}{\sigma_{11}}(\class{orange}{x_1} - \mu_1),
+\qquad \Var(\class{alea}{x_2} \mid \class{orange}{x_1}) = \sigma_{22} - \frac{\sigma_{12}^2}{\sigma_{11}}.$$
+
+```{r cond_2d}
+#| echo: false
+#| fig-height: 3.8
+#| fig-width: 9
+m1 <- mean(penguins$flipper_length_mm); m2 <- mean(penguins$body_mass_g)
+S <- cov(penguins[, c("flipper_length_mm", "body_mass_g")])
+pente <- S[1, 2] / S[1, 1]
+sd_cond <- sqrt(S[2, 2] - S[1, 2]^2 / S[1, 1])
+x0 <- 210
+ggplot(penguins, aes(flipper_length_mm, body_mass_g)) +
+  geom_point(alpha = 0.4, colour = couleur[5]) +
+  geom_abline(slope = pente, intercept = m2 - pente * m1,
+              colour = couleur[1], linewidth = 1) +
+  geom_vline(xintercept = x0, linetype = 2) +
+  annotate("errorbar", x = x0, width = 2,
+           ymin = m2 + pente * (x0 - m1) - 2 * sd_cond,
+           ymax = m2 + pente * (x0 - m1) + 2 * sd_cond,
+           colour = couleur[1], linewidth = 1) +
+  labs(x = "Longueur des nageoires (mm)", y = "Masse (g)")
+```
+
+C'est la **droite de régression**. La barre indique $\pm 2$ écarts-types
+conditionnels : la prédiction n'est pas certaine.
+
+## Le cas général : même formule, version matricielle
+
+Pour un vecteur gaussien découpé en deux blocs
+$(\class{alea}{\boldsymbol{y}_a}, \class{orange}{\boldsymbol{y}_b})$ :
+
+$$\E[\class{alea}{\boldsymbol{y}_a} \mid \class{orange}{\boldsymbol{y}_b}] = \boldsymbol{m}_a + \underbrace{\Gamma_{ab}\Gamma_{bb}^{-1}}_{\text{« pente »}}(\boldsymbol{y}_b - \boldsymbol{m}_b).$$
+
+| Dimension 2 | Cas général |
+|----|----|
+| $\sigma_{12}$ | $\Gamma_{ab}$ |
+| $1/\sigma_{11}$ | $\Gamma_{bb}^{-1}$ |
+| $\sigma_{22} - \sigma_{12}^2/\sigma_{11}$ | $\Gamma_{aa} - \Gamma_{ab}\Gamma_{bb}^{-1}\Gamma_{ba}$ |
+
+Il ne reste qu'à choisir **quoi** mettre dans chaque bloc.
+
+## Application 1 : prédire les variables latentes
+
+Le couple $(\class{alea}{\zbf_i}, \class{orange}{\xbf_i})$ est gaussien,
+avec $\Cov(\zbf_i, \xbf_i) = \Lbf^\top$.
+$$\begin{pmatrix} \class{alea}{\zbf_i}\\ \class{orange}{\xbf_i} \end{pmatrix}\sim \mathcal{N}\left(\begin{pmatrix} \boldsymbol{0} \\ \mubf  \end{pmatrix}, \begin{pmatrix} I_q &  \Lbf^\top \\  \Lbf & \Sigma\end{pmatrix}\right)$$
+
+La propriété 3 donne :
+
+$$\E[\class{alea}{\zbf_i} \mid \class{orange}{\xbf_i}] = M^{-1}\Lbf^\top(\xbf_i - \mubf), \qquad
+\Var(\zbf_i \mid \xbf_i) = \sigma^2 M^{-1}, \qquad M = \Lbf^\top\Lbf + \sigma^2 I_q.$$
+
+### Lien avec les composantes principales
+
+Avec les estimateurs du maximum de vraisemblance, pour l'axe $k$ :
+$$\E[z_{ik} \mid \xbf_i] = \frac{\sqrt{\lambda_k - \sigma^2}}{\lambda_k}\; c_{ik}.$$
+
+- [La composante principale est, à un facteur près, la meilleure
+  prédiction de la variable latente.]{.rouge}
+- La position d'un individu sur le plan factoriel devient une
+  **prédiction**, avec une incertitude $\Var(\zbf_i \mid \xbf_i)$.
+
+## Reconstruire les données
+
+On reconstruit $\xbf_i$ à partir de la prédiction de $\zbf_i$ :
+$$\hat\xbf_i = \hat\mubf + \hat\Lbf\,\E[\zbf_i \mid \xbf_i]
+= \hat\mubf + \sum_{k=1}^{q} \underbrace{\frac{\lambda_k - \sigma^2}{\lambda_k}}_{< 1}\, c_{ik}\, \boldsymbol{u}_k.$$
+
+::::: columns
+::: {.column width="48%"}
+### ACP classique
+
+$\hat\xbf_i = \bar\xbf + \sum_{k \leq q} c_{ik}\boldsymbol{u}_k$ :
+projection sur les $q$ premiers axes (compression vue au chapitre
+précédent).
+:::
+
+::: {.column width="48%"}
+### ACP probabiliste
+
+Chaque coordonnée est **rétrécie** (*shrinkage*), d'autant plus que
+l'axe porte peu d'inertie par rapport au bruit.
+:::
+:::::
+
+[On fait moins confiance aux axes faibles : ils contiennent une part de
+bruit.]{.rouge} Cette idée reviendra pour l'imputation.
+
+## Application 2 : prédire les valeurs manquantes
+
+Pour un individu $i$, on sépare ses coordonnées en observées
+$\xbf_i^{o}$ et manquantes $\xbf_i^{m}$. Le vecteur
+$\xbf_i \sim \N(\mubf, \Sigma)$ se découpe en blocs :
+
+$$\E[\xbf_i^{m} \mid \xbf_i^{o}] = \mubf_m + \Sigma_{mo}\Sigma_{oo}^{-1}(\xbf_i^{o} - \mubf_o),
+\qquad \Sigma = \Lbf\Lbf^\top + \sigma^2 I_p.$$
+
+### Lecture
+
+- On prédit les valeurs manquantes à partir des valeurs observées **du
+  même individu**, en utilisant les liens entre variables décrits par le
+  modèle.
+- $\Sigma_{mo} = \Lbf_m\Lbf_o^\top$ : seule la structure de faible rang
+  relie les variables entre elles.
+- Si une variable manquante n'est liée à rien, on retombe sur $\mu_j$…
+  c'est-à-dire l'imputation par la moyenne.
+
+## Une même idée, deux usages
+
+|   | Variables latentes | Données manquantes |
+|----|----|----|
+| Ce qu'on n'observe pas | $\zbf_i$ | $\xbf_i^{m}$ |
+| Ce qu'on observe | $\xbf_i$ | $\xbf_i^{o}$ |
+| Outil | conditionnement gaussien | conditionnement gaussien |
+| Prédiction | $\E[\zbf_i \mid \xbf_i]$ | $\E[\xbf_i^{m} \mid \xbf_i^{o}]$ |
+| Incertitude | $\Var(\zbf_i \mid \xbf_i)$ | $\Var(\xbf_i^{m} \mid \xbf_i^{o})$ |
+
+[Variables latentes et données manquantes sont deux formes de données
+non observées.]{.rouge} Vous retrouverez cette idée dans les modèles de
+mélange, les modèles de Markov cachés, l'algorithme EM…
+
+# Et si les paramètres sont inconnus ?
+
+## Le problème de l'œuf et de la poule
+
+- Pour imputer, il faut connaître $\mubf$, $\Lbf$ et $\sigma^2$.
+- Pour estimer $\mubf$, $\Lbf$ et $\sigma^2$, il faudrait un tableau
+  complet.
+
+### Solution : alterner
+
+1.  **Initialiser** : remplacer les manquants par la moyenne de la
+    variable.
+2.  **Estimer** : faire l'ACP du tableau complété et en déduire
+    $\hat\mubf$, $\hat\Lbf$, $\hat\sigma^2$.
+3.  **Imputer** : remplacer les valeurs manquantes par leur
+    reconstruction (rétrécie) $\hat x_{ij}$.
+4.  **Recommencer** les étapes 2 et 3 jusqu'à stabilisation.
+
+Les valeurs observées ne sont jamais modifiées.
+
+C'est l'**ACP itérative régularisée** (Josse & Husson, 2012). C'est un
+cas particulier de l'algorithme EM, que vous verrez en statistique
+inférentielle.
+
+## L'algorithme en quelques lignes
+
+```{r ipca_maison}
+#| echo: true
+acp_iterative <- function(X, q, n_iter = 200, tol = 1e-8) {
+  manquant <- is.na(X)
+  Xc <- apply(X, 2, \(x) replace(x, is.na(x), mean(x, na.rm = TRUE)))
+  for (it in seq_len(n_iter)) {
+    mu <- colMeans(Xc)
+    Y <- sweep(Xc, 2, mu)
+    e <- eigen(crossprod(Y) / nrow(Y), symmetric = TRUE)
+    lambda <- e$values
+    sigma2 <- mean(lambda[-(1:q)])                      # bruit
+    shrink <- (lambda[1:q] - sigma2) / lambda[1:q]      # rétrécissement
+    U <- e$vectors[, 1:q, drop = FALSE]
+    C <- Y %*% U                                        # composantes
+    X_hat <- sweep(C %*% diag(shrink, q) %*% t(U), 2, mu, "+")
+    ecart <- sum((Xc[manquant] - X_hat[manquant])^2)
+    Xc[manquant] <- X_hat[manquant]                     # on n'impute que les manquants
+    if (ecart < tol) break
+  }
+  Xc
+}
+```
+
+En pratique : `missMDA::imputePCA(X, ncp = q)` fait la même chose, en
+plus robuste.
+
+## Pourquoi régulariser ?
+
+Sans rétrécissement (facteur 1 au lieu de
+$\frac{\lambda_k - \sigma^2}{\lambda_k}$), l'algorithme reconstruit avec
+toute l'inertie des $q$ premiers axes… y compris le bruit qu'ils
+contiennent.
+
+- Avec beaucoup de valeurs manquantes ou un $q$ trop grand, les valeurs
+  imputées **s'ajustent au bruit** des valeurs observées
+  (surapprentissage).
+- Le rétrécissement freine les axes faibles et stabilise l'algorithme.
+
+### Choisir $q$
+
+Par **validation croisée** : on retire des valeurs observées, on les
+prédit, et on mesure l'erreur de prédiction, pour chaque $q$.
+
+```{r estim_ncp}
+#| echo: true
+#| eval: false
+estim_ncpPCA(X, ncp.max = 5)$ncp
+```
+
+## Expérience contrôlée : la qualité de l'eau du Doubs
+
+On part du jeu **complet** du Doubs (30 sites, 11 variables), on
+supprime 20 % des valeurs au hasard, et on compare à la vérité.
+
+```{r doubs_na}
+#| echo: true
+X_vrai <- scale(as.matrix(doubs.env))
+set.seed(2)
+X_na <- X_vrai
+X_na[sample(length(X_na), round(0.20 * length(X_na)))] <- NA
+
+X_moyenne <- apply(X_na, 2, \(x) replace(x, is.na(x), mean(x, na.rm = TRUE)))
+X_iter    <- acp_iterative(X_na, q = 2)
+
+erreur <- function(X_imp) sqrt(mean((X_imp[is.na(X_na)] - X_vrai[is.na(X_na)])^2))
+c(moyenne = erreur(X_moyenne), acp_iterative = erreur(X_iter))
+```
+
+L'ACP itérative prédit mieux les valeurs retirées… si $q$ est bien
+choisi :
+
+```{r doubs_q}
+#| echo: true
+sapply(1:5, \(q) erreur(acp_iterative(X_na, q = q)))
+```
+
+Avec $q$ trop grand, on ajuste le bruit et on fait pire que la moyenne.
+D'où la validation croisée.
+
+## Effet sur l'ACP
+
+```{r doubs_pca}
+#| echo: false
+#| fig-height: 4.2
+#| fig-width: 10
+coord_acp <- function(X, nom) {
+  res <- PCA(X, scale.unit = TRUE, graph = FALSE)
+  ref <- PCA(X_vrai, scale.unit = TRUE, graph = FALSE)
+  # alignement des signes sur la référence
+  s <- sign(diag(cor(res$ind$coord[, 1:2], ref$ind$coord[, 1:2])))
+  tibble(site = seq_len(nrow(X)),
+         Dim1 = res$ind$coord[, 1] * s[1],
+         Dim2 = res$ind$coord[, 2] * s[2],
+         methode = sprintf("%s (axe 1 : %.0f %%)", nom, res$eig[1, 2]))
+}
+bind_rows(coord_acp(X_vrai, "Vérité"),
+          coord_acp(X_moyenne, "Moyenne"),
+          coord_acp(X_iter, "ACP itérative")) |>
+  mutate(methode = fct_inorder(methode)) |>
+  ggplot(aes(Dim1, Dim2, colour = site)) +
+  geom_point(size = 2) +
+  scale_colour_gradient(low = couleur[2], high = couleur[1], name = "Site\n(amont → aval)") +
+  facet_wrap(~methode) +
+  coord_equal()
+```
+
+- La moyenne **écrase** la structure : le premier axe perd de l'inertie.
+- L'ACP itérative retrouve une image proche de la vérité, mais avec un
+  premier axe un peu **trop** fort : les valeurs imputées tombent
+  exactement sur le sous-espace.
+
+[Ce dernier point annonce la partie suivante.]{.rouge}
+
+## Sur les données d'ozone
+
+```{r ozone_impute}
+#| echo: true
+#| eval: false
+ozone_quanti <- ozone[, 1:11]
+q <- estim_ncpPCA(ozone_quanti, ncp.max = 5, scale = TRUE)$ncp
+ozone_complet <- imputePCA(ozone_quanti, ncp = q, scale = TRUE)$completeObs
+res <- PCA(ozone_complet, graph = FALSE)
+plot(res, choix = "var")
+```
+
+- Les 112 jours sont conservés.
+- Les valeurs imputées respectent les liens entre variables : un jour
+  chaud et ensoleillé reçoit une nébulosité faible.
+
+[Question : ces valeurs imputées sont-elles « vraies » ?]{.rouge}
+
+# Rendre compte de l'incertitude
+
+## Imputer par l'espérance, c'est trop optimiste
+
+```{r imput_esp}
+#| echo: false
+#| fig-height: 3.8
+#| fig-width: 10
+set.seed(5)
+pg <- penguins |> select(flipper_length_mm, body_mass_g)
+manque <- sample(nrow(pg), 60)
+pred <- m2 + pente * (pg$flipper_length_mm[manque] - m1)
+bind_rows(
+  pg[-manque, ] |> mutate(statut = "observé", methode = "Espérance conditionnelle"),
+  pg[-manque, ] |> mutate(statut = "observé", methode = "Tirage dans la loi conditionnelle"),
+  tibble(flipper_length_mm = pg$flipper_length_mm[manque], body_mass_g = pred,
+         statut = "imputé", methode = "Espérance conditionnelle"),
+  tibble(flipper_length_mm = pg$flipper_length_mm[manque],
+         body_mass_g = pred + rnorm(length(manque), sd = sd_cond),
+         statut = "imputé", methode = "Tirage dans la loi conditionnelle")
+) |>
+  ggplot(aes(flipper_length_mm, body_mass_g, colour = statut)) +
+  geom_point(alpha = 0.7) +
+  facet_wrap(~methode) +
+  scale_colour_manual(values = c(observé = couleur[5], imputé = couleur[1])) +
+  labs(x = "Longueur des nageoires (mm)", y = "Masse (g)", colour = "")
+```
+
+- À gauche, tous les points imputés tombent **sur la droite** : la
+  variabilité est sous-estimée et les corrélations sont gonflées.
+- À droite, on tire dans
+  $\N\left(\E[\xbf^m \mid \xbf^o],\ \Var(\xbf^m \mid \xbf^o)\right)$ :
+  le nuage imputé ressemble au nuage observé.
+
+## L'imputation multiple
+
+::: {.callout-note icon="false" appearance="minimal"}
+### Principe
+
+Générer $M$ tableaux complétés
+$\tilde\Xbf^{(1)}, \ldots, \tilde\Xbf^{(M)}$, en tirant les valeurs
+manquantes dans leur loi conditionnelle (avec, en plus, l'incertitude
+sur les paramètres).
+:::
+
+- Chaque tableau donne une ACP un peu différente.
+- La **variabilité entre les ACP** mesure l'incertitude due aux données
+  manquantes.
+- Les individus très incomplets bougent beaucoup ; les individus
+  complets bougent peu.
+
+```{r mipca}
+#| echo: true
+#| eval: false
+res_mi <- MIPCA(ozone_quanti, ncp = q, scale = TRUE, nboot = 100)
+plot(res_mi)   # ellipses autour des individus, nuages autour des variables
+```
+
+## Lire les sorties de `MIPCA`
+
+- **Individus** : une ellipse autour de chaque point. Plus l'ellipse est
+  grande, plus la position de l'individu sur le plan dépend des valeurs
+  imputées.
+- **Variables** : un nuage de flèches. Si le nuage est resserré, la
+  représentation de la variable est fiable.
+- **Axes** : on projette les ACP imputées sur l'ACP de référence pour
+  vérifier que les axes sont stables.
+
+[Une interprétation qui repose sur un individu à grande ellipse doit
+être prudente.]{.rouge}
+
+## En pratique
+
+1.  **Décrire les manquants** : proportion par variable et par individu,
+    motifs (blocs, variables toujours manquantes ensemble).
+2.  **Réfléchir au mécanisme** :
+    - *MCAR* : la probabilité d'être manquant ne dépend de rien ;
+    - *MAR* : elle dépend seulement de variables observées ;
+    - *MNAR* : elle dépend de la valeur manquante elle-même (capteur
+      saturé, espèce trop rare pour être mesurée). Aucune méthode
+      d'imputation ne corrige automatiquement ce cas.
+3.  **Choisir** $q$ par validation croisée (`estim_ncpPCA`).
+4.  **Imputer** (`imputePCA`) puis faire l'ACP du tableau complété.
+5.  **Évaluer l'incertitude** (`MIPCA`) avant d'interpréter.
 
 ## Exemple de mise en œuvre (R) : ACP itérative vs imputation multiple
 
@@ -298,7 +1064,7 @@ X_miss_df <- as.data.frame(Xmiss)
 # Méthode par défaut (pmm) souvent robuste ; adapter selon contexte
 Xmiss_im  <- mice(X_miss_df,
                   m = 20,
-                  method = "pmm", seed = 1, printFlag = FALSE) # methode pmm regression multiple aà expliquer
+                  method = "pmm", seed = 1, printFlag = FALSE) # methode pmm regression multiple à expliquer
 
 # ACP sur chaque jeu imputé
 pcas <- lapply(1:Xmiss_im$m,
@@ -343,4 +1109,108 @@ t(apply(angles_deg, 1, summary))
 # ou visualiser rapidement
 angles_deg[, 1:5]
 
+```
+
+# Ouverture : les données mixtes
+
+## Variables quantitatives et qualitatives
+
+Les données d'ozone contiennent aussi `vent` (4 directions) et `pluie`
+(oui/non).
+
+- ACP : uniquement des variables quantitatives.
+- ACM : uniquement des variables qualitatives.
+- Comment analyser les deux ensemble ?
+
+### L'analyse factorielle de données mixtes (AFDM)
+
+Idée : construire un grand tableau où chaque variable a un **poids
+comparable**, puis faire une ACP de ce tableau.
+
+## Principe de l'AFDM
+
+::::: columns
+::: {.column width="48%"}
+### Variables quantitatives
+
+Centrées et réduites, comme en ACP normée.
+
+Chaque variable contribue à un axe **carré de corrélation** avec la
+composante, au plus 1.
+:::
+
+::: {.column width="48%"}
+### Variables qualitatives
+
+Codées en indicatrices, puis pondérées comme en ACM (chaque modalité
+divisée par $\sqrt{p_m}$, sa fréquence).
+
+Chaque variable contribue à un axe par son **rapport de corrélation**
+$\eta^2$ avec la composante, au plus 1.
+:::
+:::::
+
+- [Les deux types de variables ont ainsi le même poids maximal.]{.rouge}
+- Si toutes les variables sont quantitatives, on retrouve l'ACP normée ;
+  si toutes sont qualitatives, l'ACM.
+- Dans FactoMineR : `FAMD()`.
+
+## Et les données manquantes ?
+
+Même logique que pour l'ACP : on alterne AFDM et reconstruction du
+tableau codé.
+
+```{r imputefamd}
+#| echo: true
+#| eval: false
+q <- estim_ncpFAMD(ozone, ncp.max = 5)$ncp
+ozone_imp <- imputeFAMD(ozone, ncp = q)
+res_famd <- FAMD(ozone, tab.disj = ozone_imp$tab.disj)
+```
+
+- Une modalité manquante est imputée par des **proportions** (par
+  exemple 70 % « Nord », 30 % « Ouest »), qui jouent le rôle d'une
+  probabilité d'appartenance.
+- La même idée vaut pour l'ACM : `imputeMCA`.
+
+# Bilan
+
+## Ce que vous pensez devoir retenir
+
+. . .
+
+### Quelques messages
+
+- L'ACP peut s'écrire comme un **modèle à variables latentes** :
+  $\xbf_i = \mubf + \Lbf\zbf_i + \epsbf_i$. Le maximum de vraisemblance
+  retrouve les axes de l'ACP.
+- Le **conditionnement gaussien** permet de prédire tout ce qu'on
+  n'observe pas : les variables latentes comme les valeurs manquantes.
+- Imputer par la moyenne déforme l'ACP ; l'**ACP itérative régularisée**
+  utilise les liens entre variables.
+- Une valeur imputée reste une **prédiction incertaine** : l'imputation
+  multiple permet de mesurer cette incertitude.
+- L'**AFDM** étend l'ACP aux données mixtes, avec la même logique
+  d'imputation.
+
+## Références
+
+- Tipping, M. E. & Bishop, C. M. (1999). Probabilistic principal
+  component analysis. *Journal of the Royal Statistical Society B*,
+  61(3), 611–622.
+- Josse, J. & Husson, F. (2012). Handling missing values in exploratory
+  multivariate data analysis methods. *Journal de la SFdS*, 153(2),
+  79–99.
+- Josse, J. & Husson, F. (2016). missMDA: a package for handling missing
+  values in multivariate data analysis. *Journal of Statistical
+  Software*, 70(1).
+- Pagès, J. (2004). Analyse factorielle de données mixtes. *Revue de
+  Statistique Appliquée*, 52(4), 93–111. \# Introduction
+
+## Références {.smaller .scrollable}
+
+```{r refs}
+#| echo: false
+#| results: asis
+PrintBibliography(myBib)
 ```
