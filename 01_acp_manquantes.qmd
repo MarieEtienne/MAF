@@ -162,39 +162,11 @@ On calcule chaque covariance sur les couples de valeurs disponibles.
 
 Simple et très répandue : $\tilde x_{ij} = \bar x_j$.
 
-:::::: columns
-::: {.column width="49%"}
-### Intuitivement
-
-- Les individus incomplets sont tirés vers le centre du nuage.
-- On ignore les liens entre variables : on sait que la température est
-  élevée, mais on impute une nébulosité « moyenne ».
-:::
-
-::: {.column width="49%"}
-### Conséquences
-
-- Variances sous-estimées.
-- Corrélations atténuées.
-- Inertie des premiers axes diminuée, structure brouillée.
-:::
-
-::: {.column width="98%"}
-[Il faudrait utiliser les variables observées pour prédire les
-manquantes.]{.rouge} : **Pour prédire, il faut un modèle**
-:::
-::::::
-
-## Attitude 3 : Illustration {.petit}
-
-Dans le jeu de données manchots on a en fait des données manquantes
+Dans le jeu de données manchots, si on "ajoute" 20% de données
+manquantes et imputation par la moyenne
 
 ::::: columns
 ::: {.column width="48%"}
-```{r}
-colSums(is.na(penguins))
-```
-
 ```{r}
 X_vrai <- penguins |> select(bill_length_mm:body_mass_g) |> drop_na() |> as.data.frame()
 
@@ -202,25 +174,9 @@ X_vrai <- penguins |> select(bill_length_mm:body_mass_g) |> drop_na() |> as.data
 set.seed(123)
 X_na <- as.matrix(X_vrai)
 X_na[sample(length(X_na), round(0.2 * length(X_na)))] <- NA
-colSums(is.na(X_na))
 
 # Imputation par la moyenne
 X_imp_moy <- apply(X_na, 2, \(x) replace(x, is.na(x), mean(x, na.rm = TRUE))) |> as.data.frame()
-
-# 1. Les variances diminuent
-rbind(vrai = sapply(X_vrai, sd), imp_moyenne = sapply(X_imp_moy, sd)) |> round(1)
-
-# 2. Les corrélations s'affaiblissent
-round(cor(X_vrai), 2)
-round(cor(X_imp_moy), 2)
-```
-:::
-
-::: {.column width="48%"}
-```{r}
-# 3. L'ACP perd de la structure
-rbind(vrai    = PCA(X_vrai, graph = FALSE)$eig[1:2, 2],
-      moyenne = PCA(X_imp_moy,  graph = FALSE)$eig[1:2, 2]) |> round(1)
 
 # 4. Le graphique qui parle
 X_imp_moy |>
@@ -231,22 +187,93 @@ X_imp_moy |>
   labs(x = "Longueur des nageoires (mm)", y = "Masse (g)",
        colour = "Au moins une\nvaleur imputée") +
   theme_minimal()
+
+```
+
+### Les variances
+
+```{r}
+#| class-output: tres-petit
+# 1. Les variances diminuent
+rbind(vrai = sapply(X_vrai, sd), imp_moyenne = sapply(X_imp_moy, sd)) |> round(1)
+```
+:::
+
+::: {.column width="48%"}
+### Les corrélations
+
+```{r}
+#| class-output: tres-petit
+
+# 2. Les corrélations s'affaiblissent
+round(cor(X_vrai), 2)
+round(cor(X_imp_moy), 2)
+```
+
+### La structure de l'ACP
+
+```{r}
+# 3. L'ACP perd de la structure
+#| class-output: petit
+
+rbind(vrai    = PCA(X_vrai, graph = FALSE)$eig[1:2, 2],
+      moyenne = PCA(X_imp_moy,  graph = FALSE)$eig[1:2, 2]) |> round(1)
+
 ```
 :::
 :::::
+
+## Attitude 3 : Illustration {.petit}
+
+::::: columns
+::: {.column width="49%"}
+### Intuitivement
+
+- Les individus incomplets sont tirés vers le centre du nuage.
+- On ignore les liens entre variables : on sait que le manchot est lourd
+  mais on lui assigne une nageoire moyenne.
+:::
+
+::: {.column width="49%"}
+### Conséquences
+
+- Variances sous-estimées.
+- Corrélations atténuées.
+- Inertie des premiers axes diminuée, structure brouillée.
+:::
+:::::
+
+:::: columns
+::: {.column width="98%"}
+[Il faudrait utiliser les variables observées pour prédire les
+manquantes.]{.rouge} : **Pour prédire, il faut un modèle**
+:::
+::::
 
 ## Attitude 4 : Ecrire un modèle de régression
 
 On ajuste un modèle sur les données disponibles
 
-$$x_{ij} = \beta_{0}^j +* \sum_{k\neq j}\beta_{k}^j x_{ik} + \varepsilon_{i}^j$$
-et on prédit
+$$x_{ij} = \beta_{0}^j + \sum_{k\neq j}\beta_{k}^j x_{ik} + \varepsilon_{i}^j$$
+A partir des données disponibles on "apprend" les $\beta$ et on prédit
 
 $$\hat{x}^{miss}_{ij} = \beta_{0}^j +* \sum_{k\neq j}\beta_{k}^j x_{ik}$$
 
+**Intuitivement** : Un manchot qui a un poids élevé aura une longueur de
+nageoire correspondant à la longueur de nageoire moyenne des manchots de
+même poid.
+
 :::: columns
 ::: {.column width="95%" style="text-align: center;"}
-[Mais d'abord : pourquoi ces valeurs manquent-elles ?]{.care}
+[Cours de régression S2]{.highlight}
+:::
+::::
+
+Avant Toute chose
+
+:::: columns
+::: {.column width="95%" style="text-align: center;"}
+[Pourquoi ces valeurs manquent-elles ?]{.care}
 :::
 ::::
 
@@ -440,8 +467,10 @@ directions.
 ### Exemple
 
 - $q=1$, $L=(0.1  1, 0.2 50)^\top$
-
-- Imaginer un mécanisme avec une varible latente $W_i$ prenant 2
+  - Quelle est la dimension de $x_i$ ?
+  - Quelle est sa moyenne ?
+  - Quelle est sa variance ?
+- Imaginer un mécanisme avec une variable latente $W_i$ prenant 2
   modalités, puis une variable latente $Z_i$ de moyenne $\mubf_{W_i}$.
   qu'est ce que ça génère ?
 :::
@@ -480,7 +509,9 @@ points seraient dessus.
 Le modèle dit comment **fabriquer** de nouvelles données :
 
 1.  tirer $\zbf \sim \N(0, I_q)$ dans l'espace latent ;
+
 2.  calculer $\mubf + \Lbf\zbf$ ;
+
 3.  ajouter le bruit $\epsbf \sim \N(0, \sigma^2 I_p)$.
 
 ```{r gen_penguins}
@@ -669,12 +700,14 @@ $$\E[\class{alea}{x_2} \mid \class{orange}{x_1}] = \mu_2 + \frac{\sigma_{12}}{\s
 #| echo: false
 #| fig-height: 3.8
 #| fig-width: 9
-m1 <- mean(penguins$flipper_length_mm); m2 <- mean(penguins$body_mass_g)
-S <- cov(penguins[, c("flipper_length_mm", "body_mass_g")])
+
+penguins_nona <- penguins |> drop_na()
+m1 <- mean(penguins_nona$flipper_length_mm); m2 <- mean(penguins_nona$body_mass_g)
+S <- cov(penguins_nona[, c("flipper_length_mm", "body_mass_g")])
 pente <- S[1, 2] / S[1, 1]
 sd_cond <- sqrt(S[2, 2] - S[1, 2]^2 / S[1, 1])
 x0 <- 210
-ggplot(penguins, aes(flipper_length_mm, body_mass_g)) +
+ggplot(penguins_nona, aes(flipper_length_mm, body_mass_g)) +
   geom_point(alpha = 0.4, colour = couleur[5]) +
   geom_abline(slope = pente, intercept = m2 - pente * m1,
               colour = couleur[1], linewidth = 1) +
@@ -782,7 +815,8 @@ $$\E[\xbf_i^{m} \mid \xbf_i^{o}] = \mubf_m + \Sigma_{mo}\Sigma_{oo}^{-1}(\xbf_i^
 
 [Variables latentes et données manquantes sont deux formes de données
 non observées.]{.rouge} Vous retrouverez cette idée dans les modèles de
-mélange, les modèles de Markov cachés, l'algorithme EM…
+mélange (clustering 1A), les modèles de Markov cachés (modèles de Markov
+2A), l'algorithme EM…
 
 # Et si les paramètres sont inconnus ?
 
@@ -864,10 +898,12 @@ estim_ncpPCA(X, ncp.max = 5)$ncp
 On part du jeu **complet** du Doubs (30 sites, 11 variables), on
 supprime 20 % des valeurs au hasard, et on compare à la vérité.
 
+### Erreur
+
 ```{r doubs_na}
 #| echo: true
 X_vrai <- scale(as.matrix(doubs.env))
-set.seed(2)
+set.seed(123)
 X_na <- X_vrai
 X_na[sample(length(X_na), round(0.20 * length(X_na)))] <- NA
 
@@ -883,7 +919,7 @@ choisi :
 
 ```{r doubs_q}
 #| echo: true
-sapply(1:5, \(q) erreur(acp_iterative(X_na, q = q)))
+sapply(1:10, \(q) erreur(acp_iterative(X_na, q = q)))
 ```
 
 Avec $q$ trop grand, on ajuste le bruit et on fait pire que la moyenne.
@@ -927,10 +963,22 @@ bind_rows(coord_acp(X_vrai, "Vérité"),
 
 ```{r ozone_impute}
 #| echo: true
-#| eval: false
+#| eval: true
 ozone_quanti <- ozone[, 1:11]
-q <- estim_ncpPCA(ozone_quanti, ncp.max = 5, scale = TRUE)$ncp
-ozone_complet <- imputePCA(ozone_quanti, ncp = q, scale = TRUE)$completeObs
+X_oz <- scale(as.matrix(ozone_quanti))
+cv_q <- function(X, q, prop = 0.05, n_rep = 10) {
+  mean(replicate(n_rep, {
+    obs  <- which(!is.na(X))
+    test <- sample(obs, round(prop * length(obs)))
+    X_cv <- X; X_cv[test] <- NA
+    X_imp <- acp_iterative(X_cv, q = q)
+    mean((X_imp[test] - X[test])^2)
+  }))
+}
+set.seed(1)
+err_q <- sapply(1:5, \(q) cv_q(X_oz, q))
+q <- which.min(err_q)
+ozone_complet <- acp_iterative(ozone_quanti, q = q)
 res <- PCA(ozone_complet, graph = FALSE)
 plot(res, choix = "var")
 ```
@@ -950,10 +998,10 @@ plot(res, choix = "var")
 #| fig-height: 3.8
 #| fig-width: 10
 set.seed(5)
-pg <- penguins |> select(flipper_length_mm, body_mass_g)
+pg <- penguins |> drop_na() |> select(flipper_length_mm, body_mass_g)
 manque <- sample(nrow(pg), 60)
 pred <- m2 + pente * (pg$flipper_length_mm[manque] - m1)
-bind_rows(
+compare_impute <- bind_rows(
   pg[-manque, ] |> mutate(statut = "observé", methode = "Espérance conditionnelle"),
   pg[-manque, ] |> mutate(statut = "observé", methode = "Tirage dans la loi conditionnelle"),
   tibble(flipper_length_mm = pg$flipper_length_mm[manque], body_mass_g = pred,
@@ -961,7 +1009,8 @@ bind_rows(
   tibble(flipper_length_mm = pg$flipper_length_mm[manque],
          body_mass_g = pred + rnorm(length(manque), sd = sd_cond),
          statut = "imputé", methode = "Tirage dans la loi conditionnelle")
-) |>
+)
+compare_impute |>
   ggplot(aes(flipper_length_mm, body_mass_g, colour = statut)) +
   geom_point(alpha = 0.7) +
   facet_wrap(~methode) +
@@ -977,14 +1026,10 @@ bind_rows(
 
 ## L'imputation multiple
 
-::: {.callout-note icon="false" appearance="minimal"}
-### Principe
-
-Générer $M$ tableaux complétés
+**Principe** : Générer $M$ tableaux complétés
 $\tilde\Xbf^{(1)}, \ldots, \tilde\Xbf^{(M)}$, en tirant les valeurs
 manquantes dans leur loi conditionnelle (avec, en plus, l'incertitude
 sur les paramètres).
-:::
 
 - Chaque tableau donne une ACP un peu différente.
 - La **variabilité entre les ACP** mesure l'incertitude due aux données
@@ -992,12 +1037,32 @@ sur les paramètres).
 - Les individus très incomplets bougent beaucoup ; les individus
   complets bougent peu.
 
+::: panel-tabset
+### Individus
+
 ```{r mipca}
 #| echo: true
-#| eval: false
+#| eval: true
+#| class-output: tres-petit
+#| out-width: "65%"
+#| fig-align: center
+#|
 res_mi <- MIPCA(ozone_quanti, ncp = q, scale = TRUE, nboot = 100)
-plot(res_mi)   # ellipses autour des individus, nuages autour des variables
+plot(res_mi, choice = "ind.supp")   # ellipses autour des individus, nuages autour des variables
 ```
+
+### Variables
+
+```{r mipca-var}
+#| echo: true
+#| eval: true
+#| out-width: "65%"
+#| fig-align: center
+#| class-output: tres-petit
+
+plot(res_mi, choice = "var")   # ellipses autour des individus, nuages autour des variables
+```
+:::
 
 ## Lire les sorties de `MIPCA`
 
@@ -1064,7 +1129,7 @@ X_miss_df <- as.data.frame(Xmiss)
 # Méthode par défaut (pmm) souvent robuste ; adapter selon contexte
 Xmiss_im  <- mice(X_miss_df,
                   m = 20,
-                  method = "pmm", seed = 1, printFlag = FALSE) # methode pmm regression multiple à expliquer
+                  method = "pmm", seed = 1, printFlag = FALSE) # methode pmm regression multiple à expliquer , on predit xmiss et on va chercher les k = 5 individus qui lui resssembles  et on tire au hasard parmi ces 5
 
 # ACP sur chaque jeu imputé
 pcas <- lapply(1:Xmiss_im$m,
